@@ -1,0 +1,173 @@
+# The operator creates a namespace per environment, so its permissions are
+# cluster-wide. They are limited to the kinds it manages and the verbs it uses.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+rules:
+  # Its own API.
+  - apiGroups: [environments.farthershore.com]
+    resources: [projects]
+    verbs: [get, list, watch, patch]
+  - apiGroups: [environments.farthershore.com]
+    resources: [environments]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [environments.farthershore.com]
+    resources: [projects/status, environments/status]
+    verbs: [get, patch]
+  # Needed to make workloads owned by their Environment.
+  - apiGroups: [environments.farthershore.com]
+    resources: [environments/finalizers]
+    verbs: [update]
+  # One namespace per environment.
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch, create, patch, delete]
+  # Repository tokens and business keys are read; project secrets are copied
+  # into environment namespaces; services' secret values are checked. Phases
+  # write the Secrets they hand to services (database URLs) and remove what a shared connector leaves behind.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, create, update, patch, delete, deletecollection]
+  # Workloads.
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, patch, delete, deletecollection]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch, create, patch, delete, deletecollection]
+  # Isolation of each environment namespace, and of the pods phases run.
+  # Read, to remove the admission of a connector to a service that is no
+  # longer mapped.
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch, create, patch, delete, deletecollection]
+  - apiGroups: [""]
+    resources: [resourcequotas]
+    verbs: [create, patch, delete]
+  # Exposure through the Gateway API, when a project asks for it.
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: [create, patch, delete, deletecollection]
+
+  # --- phases: database, connection ---
+  # Which database a Project's environments use.
+  - apiGroups: [environments.farthershore.com]
+    resources: [databasebindings]
+    verbs: [get, list, watch]
+  # Short-lived pods: a connector rule, a connector enrolling. The operator starts them, reads how they ended and removes them.
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, patch, delete, deletecollection]
+  # How such a pod ended (its last words), and whether connectors have stopped.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  # The last lines such a pod printed, shown on the pull request (redacted).
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  # What phases remember between runs (which branch they created, which rule
+  # they registered, who uses a shared connector), and markers they wait for.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, create, update, patch, delete]
+  # The identity of the pods above. Each may write exactly one named Secret
+  # (a connector's saved state): the operator
+  # creates that Role, which it can only do because it holds the same
+  # permission itself. It cannot grant anything it does not have.
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, patch, delete, deletecollection]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [create, patch, delete, deletecollection]
+  # Where the Kubernetes API is, so that the pods above may reach it, and
+  # nothing else inside the cluster, to write their one Secret.
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list]
+  # One operator at a time sets up or removes a shared connector: a short
+  # lock, held as a Lease in the connectors' namespace.
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update, delete]
+  {{- if and .Values.metrics.enabled .Values.metrics.secure }}
+  # Asking the cluster whether whoever reads the metrics may.
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+  {{- end }}
+  # A warning on the Environment when a connector needs a person.
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "kubernetes-environments.name" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kubernetes-environments.name" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if and .Values.metrics.enabled .Values.metrics.secure }}
+---
+# Bind this to whatever scrapes the metrics.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}-metrics-reader
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+rules:
+  - nonResourceURLs: [/metrics]
+    verbs: [get]
+{{- end }}
+---
+# Leader election, in the operator's own namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "kubernetes-environments.name" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "kubernetes-environments.name" . }}
+    namespace: {{ .Release.Namespace }}

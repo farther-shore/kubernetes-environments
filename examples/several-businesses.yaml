@@ -1,0 +1,68 @@
+# Two businesses of one organisation in one cluster, each served through its
+# own private network.
+#
+# A private network belongs to one business, and each business has one.
+# Farther Shore refuses a rule for one business on another's network, so
+# each Project names its own business's network. Each network gets its own
+# connector, enrolled once (see docs/connection.md), and each Project
+# registers and removes its rules with its own business's key.
+#
+# Both Projects live in the same namespace here. A namespace that holds
+# Projects is one tenant: its Projects trust each other and can name the
+# same Secrets. See docs/security.md.
+#
+# Before applying, create the namespace and its Secrets:
+#
+#   kubectl create namespace team-web
+#   kubectl -n team-web create secret generic git-token --from-literal=token=<GitHub token>
+#   kubectl -n team-web create secret generic shop-farthershore --from-literal=FS_SECRET_KEY=<shop's secret key>
+#   kubectl -n team-web create secret generic blog-farthershore --from-literal=FS_SECRET_KEY=<blog's secret key>
+#
+# Outside the operator's namespace, environment names carry a short hash of
+# the namespace (shop-3fa9c1-production).
+apiVersion: environments.farthershore.com/v1alpha1
+kind: Project
+metadata:
+  name: shop
+  namespace: team-web
+spec:
+  repository:
+    owner: acme # <-
+    name: shop # <-
+    credentialsSecretRef: { name: git-token }
+  business:
+    slug: shop # <-
+    secretKeyRef: { name: shop-farthershore }
+  phases:
+    connection:
+      previews: { mode: none } # production only, in this example
+      backends:
+        - { backend: api, service: api }
+      network:
+        name: shop # <- shop's own network
+        id: net_REPLACE_ME # <-
+        # The enrollment is put into team-web (see docs/connection.md).
+        enrollmentTokenSecretRef: { name: shop-enrollment }
+---
+apiVersion: environments.farthershore.com/v1alpha1
+kind: Project
+metadata:
+  name: blog
+  namespace: team-web
+spec:
+  repository:
+    owner: acme # <-
+    name: blog # <-
+    credentialsSecretRef: { name: git-token }
+  business:
+    slug: blog # <-
+    secretKeyRef: { name: blog-farthershore }
+  phases:
+    connection:
+      previews: { mode: none }
+      backends:
+        - { backend: web, service: web }
+      network:
+        name: blog # <- blog's own network: another network, another connector
+        id: net_REPLACE_ME # <-
+        enrollmentTokenSecretRef: { name: blog-enrollment }

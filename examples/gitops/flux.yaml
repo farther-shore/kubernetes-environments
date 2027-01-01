@@ -1,0 +1,63 @@
+# Installs the environments operator and a repository's first Project with
+# Flux. Nothing in this file is secret: the business's two keys are read from
+# the Secret "kubernetes-environments-values" and the GitHub token from the
+# Secret "shop-token", both of which you create first (see README.md).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: environments-system
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: kubernetes-environments
+  namespace: environments-system
+spec:
+  interval: 1h
+  url: oci://ghcr.io/farther-shore/charts/kubernetes-environments
+  ref:
+    tag: 0.1.0 # <- the release to install
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kubernetes-environments
+  namespace: environments-system
+spec:
+  interval: 1h
+  releaseName: kubernetes-environments
+  chartRef:
+    kind: OCIRepository
+    name: kubernetes-environments
+  # Helm alone never updates CRDs on an upgrade; this does.
+  install:
+    crds: CreateReplace
+  upgrade:
+    crds: CreateReplace
+  valuesFrom:
+    # The values file written by `farthershore kubernetes setup`: the
+    # repository, the business and its two secret keys.
+    - kind: Secret
+      name: kubernetes-environments-values
+      valuesKey: values.yaml
+  # Set here, a value wins over the same value in the Secret.
+  values:
+    # How often projects ask the Git host for changes; as low as 1s.
+    defaultPollInterval: 10s
+    project:
+      production:
+        # Release: production runs the newest published GitHub release.
+        # Push: production runs the newest commit of its branch.
+        trigger: Release
+      existingTokenSecret:
+        name: shop-token
+      # Anything else of the Project's spec.
+      spec:
+        previews:
+          # Only pull requests with this label get a preview. Empty: all do.
+          requireLabel: ""
+          overrides:
+            replicas: 1

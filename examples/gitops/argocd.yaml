@@ -1,0 +1,52 @@
+# Installs the environments operator and a repository's first Project with
+# Argo CD. Nothing in this file is secret: the GitHub token and the business's
+# two keys are read from three Secrets you create first (see README.md).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kubernetes-environments
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: ghcr.io/farther-shore/charts
+    chart: kubernetes-environments
+    targetRevision: 0.1.0 # <- the release to install
+    helm:
+      releaseName: kubernetes-environments
+      valuesObject:
+        # How often projects ask the Git host for changes; as low as 1s.
+        defaultPollInterval: 10s
+        project:
+          create: true
+          repository:
+            owner: acme # <-
+            name: shop # <-
+          production:
+            # Release: production runs the newest published GitHub release.
+            # Push: production runs the newest commit of its branch.
+            trigger: Release
+          existingTokenSecret:
+            name: shop-token
+          business:
+            slug: shop # <- your business
+            existingSecret:
+              name: shop-business-key
+          # Anything else of the Project's spec.
+          spec:
+            business:
+              previewSecretKeyRef:
+                name: shop-business-preview-key
+            previews:
+              # Only pull requests with this label get a preview. Empty: all do.
+              requireLabel: ""
+              overrides:
+                replicas: 1
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: environments-system
+  syncPolicy:
+    automated:
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

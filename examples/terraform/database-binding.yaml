@@ -1,0 +1,19 @@
+# The DatabaseBinding that database.tf.example applies: a Neon database branch
+# for every preview; production uses the main branch. Its API key is the
+# Secret "neon-api-key", which database.tf.example creates.
+apiVersion: environments.farthershore.com/v1alpha1
+kind: DatabaseBinding
+metadata:
+  name: orders
+  namespace: environments-system
+spec:
+  provider: neon
+  credentialsSecretRef: { name: neon-api-key }
+  neon:
+    projectID: quiet-forest-123456 # <- your Neon project id
+    database: app # <- database name inside every branch
+    role: app # <- role your services connect as
+  production:
+    branch: main
+  previews:
+    create: true

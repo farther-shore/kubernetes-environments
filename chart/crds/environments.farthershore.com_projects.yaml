@@ -1,0 +1,765 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: projects.environments.farthershore.com
+spec:
+  group: environments.farthershore.com
+  names:
+    kind: Project
+    listKind: ProjectList
+    plural: projects
+    singular: project
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.repository.name
+      name: Repository
+      type: string
+    - jsonPath: .status.observedProductionSHA
+      name: Production
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Synced")].status
+      name: Synced
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Project follows one Git repository.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ProjectSpec describes one Git repository and how to turn it into
+              environments.
+            properties:
+              business:
+                description: |-
+                  Business ties the project to one Farther Shore business. Its secret
+                  key is what the connection phase registers with, and it is given to
+                  services that list FS_SECRET_KEY in secretEnv. Previews never get the
+                  production key: they get the key previewSecretKeyRef names, or none.
+                properties:
+                  previewSecretKeyRef:
+                    description: |-
+                      PreviewSecretKeyRef points at a Secret, in the Project's namespace,
+                      holding the secret key every environment but production uses: a key of a test business, or one
+                      limited to preview environments. Code from any pull request that gets
+                      a preview can read it. Without it previews get no key at all.
+                    properties:
+                      key:
+                        default: FS_SECRET_KEY
+                        type: string
+                      name:
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  secretKeyRef:
+                    description: |-
+                      SecretKeyRef points at a Secret, in the Project's namespace, holding
+                      the business's secret key (FS_SECRET_KEY).
+                    properties:
+                      key:
+                        default: FS_SECRET_KEY
+                        type: string
+                      name:
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  slug:
+                    description: Slug of the business, as shown in the Farther Shore
+                      dashboard.
+                    type: string
+                required:
+                - secretKeyRef
+                type: object
+              egress:
+                description: |-
+                  Egress lists places inside your network that this project's services
+                  may connect to: a database in a peered network, a private endpoint of
+                  your cloud, an outgoing proxy. Without it a service reaches the other
+                  services of its environment, DNS and (unless the operator turns that
+                  off) public addresses, and nothing private. Each entry says which
+                  environments it is for; without saying so, it is production's only.
+                  The operator applies it only when it was told that Projects may widen
+                  the network (trustedProjects in the chart's values).
+                items:
+                  description: EgressRule is one place inside your network that services
+                    may connect to.
+                  properties:
+                    cidr:
+                      description: CIDR is an address range, such as "10.20.0.0/16"
+                        or "10.20.4.7/32".
+                      pattern: ^[0-9a-fA-F:.]+/[0-9]{1,3}$
+                      type: string
+                    environments:
+                      default:
+                      - production
+                      description: |-
+                        Environments lists the environments whose services may connect
+                        there, as for secrets: "production", "preview" (all of them) and
+                        names from spec.environments. Default: production only. Listing
+                        "preview" lets the code of every pull request that gets a preview
+                        connect there.
+                      items:
+                        description: |-
+                          SecretAudience says which environments a project secret is copied into:
+                          "production", "preview", or the name of an entry in spec.environments.
+                        maxLength: 20
+                        type: string
+                      maxItems: 12
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    namespace:
+                      description: |-
+                        Namespace allows every pod of a namespace of this cluster, such as
+                        one that holds a shared message broker.
+                      maxLength: 63
+                      pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                      type: string
+                    ports:
+                      description: Ports limits the entry to these TCP ports. Empty
+                        means every port.
+                      items:
+                        format: int32
+                        type: integer
+                      maxItems: 20
+                      type: array
+                      x-kubernetes-list-type: set
+                  required:
+                  - environments
+                  type: object
+                  x-kubernetes-validations:
+                  - message: an egress entry needs either a cidr or a namespace
+                    rule: has(self.cidr) != has(self.__namespace__)
+                maxItems: 50
+                type: array
+              environments:
+                description: |-
+                  Environments are more environments that live on, such as staging, each
+                  following a branch of its own. They run the services as production
+                  does, with none of what is production's: no secret, key, database,
+                  cloud credentials or state. Taking one off the list deletes it.
+                items:
+                  description: PersistentEnvironment is an environment that lives
+                    on beside production.
+                  properties:
+                    branch:
+                      description: Branch it is deployed from.
+                      minLength: 1
+                      type: string
+                    name:
+                      description: |-
+                        Name of the environment, such as "staging": a letter, then letters and
+                        digits. The environment is called <project>-<name>.
+                      maxLength: 20
+                      pattern: ^[a-z][a-z0-9]*$
+                      type: string
+                  required:
+                  - branch
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: an entry in environments cannot be called 'production'
+                      or 'preview'
+                    rule: '!(self.name in [''production'', ''preview''])'
+                maxItems: 10
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              exposure:
+                default: {}
+                description: ExposureSpec configures how public services are reached
+                  from outside.
+                properties:
+                  gateway:
+                    description: GatewayExposure attaches public services to a Gateway
+                      API Gateway.
+                    properties:
+                      hostnameTemplate:
+                        description: |-
+                          HostnameTemplate is a Go template producing a preview service's
+                          hostname, e.g. "{{.Service}}-{{.Environment}}.preview.example.com".
+                        type: string
+                      parentRef:
+                        description: GatewayParentRef names the Gateway that routes
+                          attach to.
+                        properties:
+                          name:
+                            type: string
+                          namespace:
+                            type: string
+                        required:
+                        - name
+                        - namespace
+                        type: object
+                      productionHostnameTemplate:
+                        description: |-
+                          ProductionHostnameTemplate is the same for production, e.g.
+                          "{{.Service}}.example.com". Defaults to HostnameTemplate.
+                        type: string
+                    required:
+                    - hostnameTemplate
+                    - parentRef
+                    type: object
+                  mode:
+                    default: None
+                    description: ExposureMode says how public services become reachable
+                      from outside.
+                    enum:
+                    - None
+                    - Gateway
+                    type: string
+                type: object
+              imagePullSecrets:
+                description: |-
+                  ImagePullSecrets are registry logins, needed when the services' images
+                  are private. Each names a Secret in the Project's namespace that was
+                  made with "kubectl create secret docker-registry". Like other secrets
+                  they reach production only, unless they say otherwise.
+                items:
+                  description: ImagePullSecret is a registry login the environments'
+                    images are pulled with.
+                  properties:
+                    environments:
+                      default:
+                      - production
+                      description: |-
+                        Environments lists the environments that use it, as for secrets:
+                        "production", "preview" and names from spec.environments. Default:
+                        production only. Listing "preview" lets the
+                        stack file of a pull request run any image this login may pull.
+                      items:
+                        description: |-
+                          SecretAudience says which environments a project secret is copied into:
+                          "production", "preview", or the name of an entry in spec.environments.
+                        maxLength: 20
+                        type: string
+                      maxItems: 12
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    name:
+                      description: Name of the Secret, in the Project's namespace.
+                      type: string
+                  required:
+                  - environments
+                  - name
+                  type: object
+                maxItems: 20
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              namespace:
+                description: |-
+                  Namespace holds labels and annotations for the namespaces of this
+                  project's environments: a cost centre, a service mesh's switch, the
+                  project of a platform. The operator's own labels cannot be replaced.
+                  Applied only when the operator was told that Projects may do this
+                  (trustedProjects in the chart's values).
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    type: object
+                  labels:
+                    additionalProperties:
+                      type: string
+                    type: object
+                type: object
+              phases:
+                description: |-
+                  Phases holds free-form configuration for extension phases, keyed by
+                  phase name. See docs/phases.md.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              pollInterval:
+                description: |-
+                  PollInterval is how often the Git host is asked for changes. Defaults
+                  to the operator's setting (10s). Minimum 1s.
+                type: string
+                x-kubernetes-validations:
+                - message: pollInterval must be at least 1s
+                  rule: duration(self) >= duration('1s')
+              previews:
+                default: {}
+                description: PreviewsSpec configures the per-pull-request environments.
+                properties:
+                  allowForks:
+                    description: |-
+                      AllowForks permits previews of pull requests from forks. Off by
+                      default: a fork's stack file runs code its author chose in your
+                      cluster. A pull request from a fork is always treated as coming from
+                      someone who is not a collaborator.
+                    type: boolean
+                  approvalLabel:
+                    description: |-
+                      ApprovalLabel is the label a maintainer adds to approve the newest
+                      commit of a pull request whose author is not a collaborator. Default:
+                      requireLabel when that is set, otherwise "safe-to-preview".
+                    type: string
+                  authors:
+                    default: collaborators
+                    description: |-
+                      Authors says whose pull requests get a preview by themselves.
+                      "collaborators" (the default): pull requests opened by an owner, a
+                      member or a collaborator of the repository. Anyone else's waits until
+                      a maintainer adds the approval label, and the approval covers one
+                      commit: a later commit waits for a new approval. "anyone": every pull
+                      request, with no approval.
+                    enum:
+                    - collaborators
+                    - anyone
+                    type: string
+                  bots:
+                    description: |-
+                      Bots gives pull requests opened by bots (Dependabot, Renovate, coding
+                      agents) a preview by themselves. Off, they wait for the approval label.
+                    type: boolean
+                  enabled:
+                    default: true
+                    type: boolean
+                  focused:
+                    description: |-
+                      Focused deploys, for a pull request, only the services it affects and
+                      the services those refer to. A service is affected when the pull
+                      request changes a file under its watchPaths (any file, when it has
+                      none) or its entry in the stack file. The others are listed on the
+                      pull request as skipped; the label "deploy/<service>" deploys one
+                      anyway.
+                    type: boolean
+                  max:
+                    description: |-
+                      Max is how many previews of this project may exist at once. Without
+                      it there is no limit. When they are all taken, the next pull request
+                      waits and says so; a place that frees up goes to the waiting pull
+                      request with the lowest number. Lowering it removes no preview.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                  overrides:
+                    default: {}
+                    description: PreviewOverrides replaces parts of the stack in previews
+                      to keep them small.
+                    properties:
+                      replicas:
+                        default: 1
+                        format: int32
+                        minimum: 0
+                        type: integer
+                      resourceQuota:
+                        additionalProperties:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                        description: ResourceQuota, when set, caps what one preview
+                          namespace may use.
+                        type: object
+                      resources:
+                        description: Resources, when set, replaces every service's
+                          resources.
+                        properties:
+                          claims:
+                            description: |-
+                              Claims lists the names of resources, defined in spec.resourceClaims,
+                              that are used by this container.
+
+                              This field depends on the
+                              DynamicResourceAllocation feature gate.
+
+                              This field is immutable. It can only be set for containers.
+                            items:
+                              description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                              properties:
+                                name:
+                                  description: |-
+                                    Name must match the name of one entry in pod.spec.resourceClaims of
+                                    the Pod where this field is used. It makes that resource available
+                                    inside a container.
+                                  type: string
+                                request:
+                                  description: |-
+                                    Request is the name chosen for a request in the referenced claim.
+                                    If empty, everything from the claim is made available, otherwise
+                                    only the result of this request.
+                                  type: string
+                              required:
+                              - name
+                              type: object
+                            type: array
+                            x-kubernetes-list-map-keys:
+                            - name
+                            x-kubernetes-list-type: map
+                          limits:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            description: |-
+                              Limits describes the maximum amount of compute resources allowed.
+                              More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                            type: object
+                          requests:
+                            additionalProperties:
+                              anyOf:
+                              - type: integer
+                              - type: string
+                              pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                              x-kubernetes-int-or-string: true
+                            description: |-
+                              Requests describes the minimum amount of compute resources required.
+                              If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                              otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                              More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                            type: object
+                        type: object
+                    type: object
+                  pauseLabel:
+                    description: |-
+                      PauseLabel, when set and present on a pull request, stops its
+                      environment from following new commits.
+                    type: string
+                  reference:
+                    description: |-
+                      Reference names the environment previews take their secret values
+                      from: an entry in environments, such as "staging", or "production".
+                      A preview then gets the secrets that environment gets from the
+                      Project, and what is in that environment's Secret for each service. A
+                      value meant for previews wins over the reference's. Code from any pull
+                      request that gets a preview can read these values, so name production
+                      only if that is meant. The business's key and databases are never
+                      taken from it, and previews of forks take nothing. Empty: previews get only what is meant for previews.
+                    maxLength: 20
+                    type: string
+                  requireLabel:
+                    description: RequireLabel, when set, limits previews to pull requests
+                      with this label.
+                    type: string
+                  ttlAfterLastCommit:
+                    description: |-
+                      TTLAfterLastCommit deletes a preview once its pull request's newest
+                      commit is older than this. A new commit brings it back.
+                    type: string
+                type: object
+              production:
+                default: {}
+                description: ProductionSpec configures the production environment.
+                properties:
+                  branch:
+                    default: main
+                    type: string
+                  enabled:
+                    default: true
+                    description: |-
+                      Enabled says whether this cluster runs production. Set it to false on
+                      a cluster that only runs previews, when production runs on another
+                      one. Nothing is created for production then, and pull requests are
+                      not told what they would change in it. A production environment that
+                      is already there is left running as it is; delete its Environment to
+                      remove it.
+                    type: boolean
+                  removalPolicy:
+                    default: Retain
+                    description: |-
+                      RemovalPolicy says what happens to a production service that is removed
+                      from the stack file.
+                    enum:
+                    - Retain
+                    - Delete
+                    type: string
+                  trigger:
+                    default: Release
+                    description: |-
+                      Trigger says what rolls production out. "Release" (the default):
+                      production runs the commit of the repository's newest published
+                      release, drafts and prereleases aside; until there is one there is no
+                      production environment. "Push": production runs the newest commit of
+                      the branch.
+                    enum:
+                    - Release
+                    - Push
+                    type: string
+                type: object
+              repository:
+                description: Repository locates the Git repository.
+                properties:
+                  apiURL:
+                    default: https://api.github.com
+                    description: |-
+                      APIURL is the base URL of the Git host's REST API. It must be an
+                      https URL without a query, and must not point into the cluster or at
+                      a private address unless the operator was told to allow that host.
+                    type: string
+                  credentialsSecretRef:
+                    description: |-
+                      CredentialsSecretRef points at a Secret, in the Project's namespace,
+                      holding an access token for the repository.
+                    properties:
+                      key:
+                        default: token
+                        type: string
+                      name:
+                        type: string
+                    required:
+                    - name
+                    type: object
+                  name:
+                    type: string
+                  owner:
+                    type: string
+                  provider:
+                    default: github
+                    description: Provider is the Git host. Only "github" is supported.
+                    enum:
+                    - github
+                    type: string
+                required:
+                - credentialsSecretRef
+                - name
+                - owner
+                type: object
+              secrets:
+                description: |-
+                  Secrets in the Project's namespace that are copied into environment
+                  namespaces of this project. Each one says which environments get it;
+                  without saying so, a secret reaches production only.
+                items:
+                  description: ProjectSecret copies one Secret into environments of
+                    the project.
+                  properties:
+                    environments:
+                      default:
+                      - production
+                      description: |-
+                        Environments lists the environments that get a copy: "production",
+                        "preview" (all of them) and names from spec.environments, such as
+                        "staging". Default: production only. Listing
+                        "preview" hands the secret to the code of every pull request that
+                        gets a preview, so it is a choice to make on purpose.
+                      items:
+                        description: |-
+                          SecretAudience says which environments a project secret is copied into:
+                          "production", "preview", or the name of an entry in spec.environments.
+                        maxLength: 20
+                        type: string
+                      maxItems: 12
+                      minItems: 1
+                      type: array
+                      x-kubernetes-list-type: set
+                    name:
+                      description: Name of the copy inside each environment namespace.
+                      type: string
+                    secretRef:
+                      description: SecretRef names the Secret to copy, in the Project's
+                        namespace.
+                      properties:
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                      type: object
+                      x-kubernetes-map-type: atomic
+                  required:
+                  - environments
+                  - name
+                  - secretRef
+                  type: object
+                maxItems: 100
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              stackFile:
+                default: deploy/stack.yaml
+                description: StackFile is the path of the stack file inside the repository.
+                type: string
+            required:
+            - repository
+            type: object
+            x-kubernetes-validations:
+            - message: previews.reference must be 'production' or the name of an entry
+                in environments
+              rule: '!has(self.previews) || !has(self.previews.reference) || self.previews.reference.size()
+                == 0 || self.previews.reference == ''production'' || (has(self.environments)
+                && self.environments.exists(e, e.name == self.previews.reference))'
+            - message: secrets[].environments can hold 'production', 'preview' and
+                the names of entries in environments
+              rule: '!has(self.secrets) || self.secrets.all(s, s.environments.all(a,
+                a in [''production'', ''preview''] || (has(self.environments) && self.environments.exists(e,
+                e.name == a))))'
+            - message: imagePullSecrets[].environments can hold 'production', 'preview'
+                and the names of entries in environments
+              rule: '!has(self.imagePullSecrets) || self.imagePullSecrets.all(s, s.environments.all(a,
+                a in [''production'', ''preview''] || (has(self.environments) && self.environments.exists(e,
+                e.name == a))))'
+            - message: egress[].environments can hold 'production', 'preview' and
+                the names of entries in environments
+              rule: '!has(self.egress) || self.egress.all(s, s.environments.all(a,
+                a in [''production'', ''preview''] || (has(self.environments) && self.environments.exists(e,
+                e.name == a))))'
+          status:
+            description: ProjectStatus is what the operator last observed.
+            properties:
+              awaitingApproval:
+                description: |-
+                  AwaitingApproval lists pull requests of authors who are not
+                  collaborators, with the commit the operator saw while the approval
+                  label was absent. A label added afterwards approves that commit.
+                items:
+                  description: PendingApproval is one commit of a pull request that
+                    waits for approval.
+                  properties:
+                    commit:
+                      type: string
+                    pr:
+                      type: integer
+                  required:
+                  - commit
+                  - pr
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - pr
+                x-kubernetes-list-type: map
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              environments:
+                items:
+                  description: ProjectEnvironment summarises one environment of a
+                    project.
+                  properties:
+                    kind:
+                      description: EnvironmentKind separates the one production environment
+                        from previews.
+                      enum:
+                      - Production
+                      - Preview
+                      - Persistent
+                      type: string
+                    name:
+                      type: string
+                    phase:
+                      description: EnvironmentPhase is a one-word summary of an environment.
+                      type: string
+                    pr:
+                      type: integer
+                    sha:
+                      type: string
+                  required:
+                  - kind
+                  - name
+                  type: object
+                type: array
+              lastPollTime:
+                format: date-time
+                type: string
+              observedProductionSHA:
+                description: |-
+                  ObservedProductionSHA is the commit production is to run: that of the
+                  newest release or, with the Push trigger, the newest of the branch.
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: 'a Project name is at most 63 lower-case letters, digits and dashes,
+            and begins and ends with a letter or digit: namespaces are named after
+            it'
+          rule: self.metadata.name.size() <= 63 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')
+    served: true
+    storage: true
+    subresources:
+      status: {}

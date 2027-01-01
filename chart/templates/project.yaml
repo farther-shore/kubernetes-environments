@@ -1,0 +1,77 @@
+{{- if .Values.project.create }}
+{{- $repo := .Values.project.repository }}
+{{- if or (not $repo.owner) (not $repo.name) }}
+{{- fail "project.create needs project.repository.owner and project.repository.name" }}
+{{- end }}
+{{- if and (not .Values.project.token) (not .Values.project.existingTokenSecret.name) }}
+{{- fail "project.create needs project.token or project.existingTokenSecret.name" }}
+{{- end }}
+{{- if .Values.project.token }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "kubernetes-environments.tokenSecretName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+stringData:
+  {{ .Values.project.existingTokenSecret.key }}: {{ .Values.project.token | quote }}
+---
+{{- end }}
+{{- $repository := dict "provider" "github" "owner" $repo.owner "name" $repo.name "credentialsSecretRef" (dict "name" (include "kubernetes-environments.tokenSecretName" .) "key" .Values.project.existingTokenSecret.key) }}
+{{- if $repo.apiURL }}
+{{- $_ := set $repository "apiURL" $repo.apiURL }}
+{{- end }}
+{{- $spec := dict "repository" $repository }}
+{{- if .Values.project.production.trigger }}
+{{- $_ := set $spec "production" (dict "trigger" .Values.project.production.trigger) }}
+{{- end }}
+{{- $business := .Values.project.business }}
+{{- if and $business.previewKey (not (or $business.key $business.existingSecret.name)) }}
+{{- fail "project.business.previewKey needs production's key too: project.business.key or project.business.existingSecret.name" }}
+{{- end }}
+{{- if or $business.key $business.existingSecret.name }}
+{{- $keySecret := $business.existingSecret.name | default (printf "%s-business-key" (include "kubernetes-environments.projectName" .)) }}
+{{- $ref := dict "secretKeyRef" (dict "name" $keySecret "key" $business.existingSecret.key) }}
+{{- if $business.slug }}
+{{- $_ := set $ref "slug" $business.slug }}
+{{- end }}
+{{- $_ := set $spec "business" $ref }}
+{{- if $business.previewKey }}
+{{- $previewSecret := printf "%s-business-preview-key" (include "kubernetes-environments.projectName" .) }}
+{{- $_ := set $ref "previewSecretKeyRef" (dict "name" $previewSecret "key" $business.existingSecret.key) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $previewSecret }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+stringData:
+  {{ $business.existingSecret.key }}: {{ $business.previewKey | quote }}
+---
+{{- end }}
+{{- if $business.key }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $keySecret }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+stringData:
+  {{ $business.existingSecret.key }}: {{ $business.key | quote }}
+---
+{{- end }}
+{{- end }}
+apiVersion: environments.farthershore.com/v1alpha1
+kind: Project
+metadata:
+  name: {{ include "kubernetes-environments.projectName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+  annotations:
+    # `helm uninstall` leaves the Project in place. Deleting it deletes the
+    # repository's previews, and production too where removalPolicy is
+    # Delete (with Retain, the default, production is kept). That should not
+    # happen as a side effect of removing or reinstalling the chart.
+    helm.sh/resource-policy: keep
+spec: {{- mergeOverwrite $spec (deepCopy .Values.project.spec) | toYaml | nindent 2 }}
+{{- end }}

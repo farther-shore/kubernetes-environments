@@ -1,0 +1,62 @@
+{{- if .Values.networkPolicy.operator.enabled }}
+# What the operator's own pod may connect to. It holds every token, so it
+# gets no more than it needs: DNS, the Kubernetes API, and https anywhere
+# (Git hosts and database providers). Which https addresses it will actually
+# send a token to is limited further by apiURLs in the values.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "kubernetes-environments.selectorLabels" . | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    # DNS.
+    - ports:
+        - {protocol: UDP, port: {{ .Values.networkPolicy.dns.port }}}
+        - {protocol: TCP, port: {{ .Values.networkPolicy.dns.port }}}
+      {{- if not .Values.networkPolicy.dns.anyDestination }}
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.dns.namespace }}
+          podSelector:
+            matchLabels: {{- toYaml .Values.networkPolicy.dns.podLabels | nindent 14 }}
+        # The DNS cache some clusters run as a pod on each node (Google
+        # Kubernetes Engine does): it answers in place of the pods above.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.dns.namespace }}
+          podSelector:
+            matchLabels: {k8s-app: node-local-dns}
+      {{- end }}
+    # The Kubernetes API, and https.
+    - ports:
+        - {protocol: TCP, port: 443}
+        {{- range .Values.networkPolicy.operator.apiServerPorts }}
+        {{- if ne (int .) 443 }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+        {{- end }}
+    {{- range .Values.networkPolicy.operator.extraEgress }}
+    - to:
+        {{- if .cidr }}
+        - ipBlock: {cidr: {{ .cidr | quote }}}
+        {{- else if .namespace }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+        {{- else }}
+        {{- fail "networkPolicy.operator.extraEgress entries need a cidr or a namespace" }}
+        {{- end }}
+      {{- with .ports }}
+      ports:
+        {{- range . }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+{{- end }}

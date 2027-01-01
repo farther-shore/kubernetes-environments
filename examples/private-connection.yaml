@@ -1,0 +1,60 @@
+# A private connection from Farther Shore to services that have no public
+# address. Previews each get a small connector of their own; production goes
+# through one shared connector for the network.
+#
+# The connector image is released with the chart, so there is nothing to
+# build (docs/connection.md, "The connector image").
+#
+# Both keys below need the `tunnel` operation, which a key created without
+# naming operations does not have:
+#
+#   farthershore backends keys create shop --backend api \
+#     --operations gateway_verification,metering,health,tunnel
+#
+# Add `--for non-production` for the previews' key, so that it cannot act for
+# production.
+#
+# Before applying, create the Secrets in the Project's namespace:
+#
+#   kubectl -n environments-system create secret generic shop-token \
+#     --from-literal=token=<GitHub token>
+#   kubectl -n environments-system create secret generic shop-farthershore \
+#     --from-literal=FS_SECRET_KEY=<the business's secret key>
+#   # Previews run the code of pull requests and never get the key above.
+#   # Give them one of their own:
+#   kubectl -n environments-system create secret generic shop-farthershore-previews \
+#     --from-literal=FS_SECRET_KEY=<a secret key for previews>
+#
+# The first time production needs the network, its connector must be
+# enrolled. `kubectl describe environment shop-production` then shows three
+# commands to run; the last one creates the Secret "office-enrollment" named
+# below. See docs/connection.md.
+#
+# On Farther Shore: the backend "api" must use a private connection, and a
+# preview's environment (pr-<number>) must exist before its preview can
+# connect. The operator does not create either.
+apiVersion: environments.farthershore.com/v1alpha1
+kind: Project
+metadata:
+  name: shop
+  namespace: environments-system
+spec:
+  repository:
+    owner: acme # <-
+    name: shop # <-
+    credentialsSecretRef: { name: shop-token }
+  business:
+    slug: shop # <-
+    secretKeyRef: { name: shop-farthershore }
+    previewSecretKeyRef: { name: shop-farthershore-previews }
+  phases:
+    connection:
+      production: { mode: network } # the default
+      previews: { mode: relay } # the default
+      backends:
+        # Farther Shore backend "api" is served by the stack's service "api".
+        - { backend: api, service: api } # <-
+      network:
+        name: office # <- the network's name
+        id: net_REPLACE_ME # <- its ID: farthershore networks list
+        enrollmentTokenSecretRef: { name: office-enrollment }

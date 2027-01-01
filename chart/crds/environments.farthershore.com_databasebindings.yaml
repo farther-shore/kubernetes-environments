@@ -1,0 +1,259 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: databasebindings.environments.farthershore.com
+spec:
+  group: environments.farthershore.com
+  names:
+    kind: DatabaseBinding
+    listKind: DatabaseBindingList
+    plural: databasebindings
+    shortNames:
+    - dbbinding
+    singular: databasebinding
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.provider
+      name: Provider
+      type: string
+    - jsonPath: .spec.secretName
+      name: Secret
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          DatabaseBinding tells the database phase how the environments of a project
+          get their databases. A Project refers to it from spec.phases.database.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              DatabaseBindingSpec says how every environment of a project finds its own
+              database: which provider, which branch belongs to which environment, and
+              which Secret keys the connection details are written to.
+            properties:
+              apiURL:
+                description: APIURL overrides the provider's API address. Leave it
+                  empty outside tests.
+                type: string
+              credentialsSecretRef:
+                description: |-
+                  CredentialsSecretRef points at a Secret, in the binding's namespace,
+                  holding the provider's API token. Not used by the static provider.
+                properties:
+                  key:
+                    default: token
+                    type: string
+                  name:
+                    type: string
+                required:
+                - name
+                type: object
+              environments:
+                description: |-
+                  Environments says where the database of each environment in the
+                  Project's spec.environments is. One that is not listed uses the Neon
+                  branch with the environment's name, or the Supabase branch of its Git
+                  branch. The operator never creates or deletes these branches.
+                items:
+                  description: DatabaseEnvironment says where the database of one
+                    long-lived environment is.
+                  properties:
+                    branch:
+                      description: |-
+                        Branch is the Neon branch it uses or, for Supabase, the Git branch its
+                        Supabase branch belongs to. Never production's.
+                      type: string
+                    name:
+                      description: Name of the environment in the Project's spec.environments.
+                      type: string
+                    secretRef:
+                      description: |-
+                        SecretRef names a Secret, in the binding's namespace, that is copied
+                        as it is, instead of looking for a branch. Required for the static
+                        provider.
+                      properties:
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                      type: object
+                      x-kubernetes-map-type: atomic
+                  required:
+                  - name
+                  type: object
+                maxItems: 10
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              keys:
+                additionalProperties:
+                  type: string
+                description: |-
+                  Keys renames the Secret keys (and so the environment variables) the
+                  connection details are written to. The names on the left are fixed:
+                  url, directURL, supabaseURL, jwtSecret. Defaults: url is DATABASE_URL;
+                  directURL is DATABASE_URL_UNPOOLED (Neon); supabaseURL is SUPABASE_URL;
+                  jwtSecret is SUPABASE_JWT_SECRET. Set a name to "-" to leave it out.
+                type: object
+              neon:
+                description: NeonDatabase locates the Neon project.
+                properties:
+                  database:
+                    description: Database is the database name inside every branch.
+                    type: string
+                  projectID:
+                    type: string
+                  role:
+                    description: Role is the Postgres role services connect as.
+                    type: string
+                required:
+                - database
+                - projectID
+                - role
+                type: object
+              previews:
+                default: {}
+                description: DatabasePreviews says where each preview's database is.
+                properties:
+                  branchTemplate:
+                    description: |-
+                      BranchTemplate is the name of the provider branch of a preview. For
+                      Neon it defaults to "preview/{{.Environment}}", the name of the
+                      preview's environment, which no other preview has; for Supabase,
+                      which matches on the Git branch, to "{{.Branch}}". Values:
+                      .Environment, .Project, .PullRequest, .Branch (the Git branch) and
+                      .Commit. Projects that share a provider project need names that
+                      differ between them: .PullRequest alone does not.
+                    type: string
+                  create:
+                    description: |-
+                      Create makes the operator create the branch when it does not exist,
+                      and delete it with the preview. Off by default: the operator then
+                      waits for the branch another system (the provider's own Git
+                      integration, your CI) creates, and never deletes it.
+                    type: boolean
+                  parent:
+                    description: |-
+                      Parent is the Neon branch a created branch starts from. Empty means
+                      the project's default branch.
+                    type: string
+                  pooled:
+                    default: true
+                    type: boolean
+                  secretRef:
+                    description: |-
+                      SecretRef names a Secret, in the binding's namespace, copied into
+                      every preview. Static provider only.
+                    properties:
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
+              production:
+                default: {}
+                description: DatabaseProduction says where production's database is.
+                properties:
+                  branch:
+                    default: main
+                    description: Branch is the Neon branch production uses.
+                    type: string
+                  pooled:
+                    default: true
+                    description: Pooled asks Neon for the pooled connection string
+                      as DATABASE_URL.
+                    type: boolean
+                  secretRef:
+                    description: |-
+                      SecretRef names a Secret, in the binding's namespace, that is copied
+                      as it is. Required for the supabase and static providers: a Supabase
+                      main project's database password cannot be read back, so you supply it.
+                    properties:
+                      name:
+                        default: ""
+                        description: |-
+                          Name of the referent.
+                          This field is effectively required, but due to backwards compatibility is
+                          allowed to be empty. Instances of this type with an empty value here are
+                          almost certainly wrong.
+                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                        type: string
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
+              provider:
+                description: DatabaseProvider is where the databases live.
+                enum:
+                - neon
+                - supabase
+                - static
+                type: string
+              secretName:
+                default: database
+                description: SecretName is the Secret written into each environment
+                  namespace.
+                type: string
+              supabase:
+                description: SupabaseDatabase locates the Supabase project.
+                properties:
+                  projectRef:
+                    description: ProjectRef is the main project's reference (the id
+                      in its URL).
+                    type: string
+                required:
+                - projectRef
+                type: object
+            required:
+            - provider
+            type: object
+            x-kubernetes-validations:
+            - message: provider neon needs the neon block
+              rule: self.provider != 'neon' || has(self.neon)
+            - message: provider supabase needs the supabase block
+              rule: self.provider != 'supabase' || has(self.supabase)
+            - message: providers neon and supabase need credentialsSecretRef
+              rule: self.provider == 'static' || has(self.credentialsSecretRef)
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources: {}

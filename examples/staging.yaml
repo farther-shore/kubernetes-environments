@@ -1,0 +1,42 @@
+# A staging environment beside production, which previews take their secret
+# values from.
+#
+# Before applying, create the branch "staging" in the repository, and two
+# Secrets in the Project's namespace:
+#
+#   kubectl -n environments-system create secret generic shop-token \
+#     --from-literal=token=<GitHub token>
+#   kubectl -n environments-system create secret generic shop-production \
+#     --from-literal=STRIPE_KEY=<production's value>
+#
+# After applying, give staging its own values once: one Secret for each
+# service that asks for values (secretEnv in the stack file), named like the
+# service. For a stack with the services "web" and "worker":
+#
+#   kubectl -n shop-staging create secret generic web \
+#     --from-literal=STRIPE_KEY=<a test value>
+#   kubectl -n shop-staging create secret generic worker \
+#     --from-literal=QUEUE_URL=<the test queue>
+#
+# Every preview then has them too. A preview runs the code of a pull
+# request, so keep nothing in staging that its authors may not read.
+apiVersion: environments.farthershore.com/v1alpha1
+kind: Project
+metadata:
+  name: shop
+  namespace: environments-system
+spec:
+  repository:
+    owner: acme # <-
+    name: shop # <-
+    credentialsSecretRef: { name: shop-token }
+  production:
+    branch: main
+  environments:
+    - { name: staging, branch: staging } # runs as shop-staging
+  previews:
+    reference: staging
+  secrets:
+    - name: production-values
+      secretRef: { name: shop-production }
+      environments: [production]

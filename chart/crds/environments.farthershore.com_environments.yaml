@@ -1,0 +1,604 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: environments.environments.farthershore.com
+spec:
+  group: environments.farthershore.com
+  names:
+    kind: Environment
+    listKind: EnvironmentList
+    plural: environments
+    shortNames:
+    - env
+    singular: environment
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.projectRef.name
+      name: Project
+      type: string
+    - jsonPath: .spec.kind
+      name: Kind
+      type: string
+    - jsonPath: .spec.pullRequest
+      name: PR
+      type: integer
+    - jsonPath: .status.shortCommit
+      name: Commit
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Environment is one deployed copy of a project's stack, in its
+          own namespace.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              EnvironmentSpec is everything needed to deploy one environment. It is
+              self-contained: the stack is inlined, so the object records exactly what
+              was deployed for which commit.
+
+              An Environment decides which Project's secrets its namespace receives, so
+              what ties it to a Project can never change after it was created.
+            properties:
+              branch:
+                type: string
+              commit:
+                description: Commit is the full commit SHA this environment runs.
+                type: string
+              fork:
+                description: |-
+                  Fork is set on the preview of a pull request that comes from a fork
+                  of the repository. Such an environment takes no secret values from the
+                  environment previews refer to.
+                type: boolean
+              kind:
+                description: EnvironmentKind separates the one production environment
+                  from previews.
+                enum:
+                - Production
+                - Preview
+                - Persistent
+                type: string
+              name:
+                description: |-
+                  Name is what the Project calls the environment in spec.environments,
+                  such as "staging". Empty for production and previews.
+                type: string
+              projectRef:
+                description: ProjectReference names a Project.
+                properties:
+                  name:
+                    type: string
+                  namespace:
+                    type: string
+                required:
+                - name
+                - namespace
+                type: object
+              pullRequest:
+                description: PullRequest is the pull request number of a preview.
+                type: integer
+              serviceCommits:
+                additionalProperties:
+                  type: string
+                description: |-
+                  ServiceCommits names, by service, the earlier commit a service of a
+                  preview stays on because nothing it watches has changed since.
+                  Every other service runs Commit.
+                type: object
+              skippedServices:
+                description: |-
+                  SkippedServices are services of the stack this preview does not run,
+                  because its pull request does not affect them.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
+              stack:
+                description: Stack is the parsed stack file at Commit.
+                properties:
+                  environments:
+                    additionalProperties:
+                      description: StackOverride is what one block under environments
+                        changes.
+                      properties:
+                        services:
+                          items:
+                            description: |-
+                              ServiceOverride replaces parts of one service. What it leaves out stays as
+                              the service has it. What decides how a service is reached (type, port,
+                              public) cannot be changed here: a preview is built like production.
+                            properties:
+                              args:
+                                items:
+                                  type: string
+                                type: array
+                              command:
+                                items:
+                                  type: string
+                                type: array
+                              env:
+                                additionalProperties:
+                                  type: string
+                                description: Env is added to the service's own env;
+                                  the same name is replaced.
+                                type: object
+                              healthPath:
+                                type: string
+                              image:
+                                type: string
+                              name:
+                                description: Name of a service of the stack.
+                                type: string
+                              replicas:
+                                description: Replicas wins over the project's previews.overrides.replicas.
+                                format: int32
+                                type: integer
+                              resources:
+                                description: Resources wins over the project's previews.overrides.resources.
+                                properties:
+                                  claims:
+                                    description: |-
+                                      Claims lists the names of resources, defined in spec.resourceClaims,
+                                      that are used by this container.
+
+                                      This field depends on the
+                                      DynamicResourceAllocation feature gate.
+
+                                      This field is immutable. It can only be set for containers.
+                                    items:
+                                      description: ResourceClaim references one entry
+                                        in PodSpec.ResourceClaims.
+                                      properties:
+                                        name:
+                                          description: |-
+                                            Name must match the name of one entry in pod.spec.resourceClaims of
+                                            the Pod where this field is used. It makes that resource available
+                                            inside a container.
+                                          type: string
+                                        request:
+                                          description: |-
+                                            Request is the name chosen for a request in the referenced claim.
+                                            If empty, everything from the claim is made available, otherwise
+                                            only the result of this request.
+                                          type: string
+                                      required:
+                                      - name
+                                      type: object
+                                    type: array
+                                    x-kubernetes-list-map-keys:
+                                    - name
+                                    x-kubernetes-list-type: map
+                                  limits:
+                                    additionalProperties:
+                                      anyOf:
+                                      - type: integer
+                                      - type: string
+                                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                      x-kubernetes-int-or-string: true
+                                    description: |-
+                                      Limits describes the maximum amount of compute resources allowed.
+                                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                    type: object
+                                  requests:
+                                    additionalProperties:
+                                      anyOf:
+                                      - type: integer
+                                      - type: string
+                                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                      x-kubernetes-int-or-string: true
+                                    description: |-
+                                      Requests describes the minimum amount of compute resources required.
+                                      If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                                      otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                                    type: object
+                                type: object
+                              schedule:
+                                type: string
+                              secretEnv:
+                                items:
+                                  type: string
+                                type: array
+                                x-kubernetes-list-type: set
+                            required:
+                            - name
+                            type: object
+                          type: array
+                          x-kubernetes-list-map-keys:
+                          - name
+                          x-kubernetes-list-type: map
+                      type: object
+                    description: |-
+                      Environments changes services in preview environments only. The block
+                      "pr" applies to every preview. A block with a preview's own name, such
+                      as "shop-pr-12", applies to that one and wins over "pr".
+                    type: object
+                  services:
+                    items:
+                      description: Service is one process of a stack.
+                      properties:
+                        args:
+                          items:
+                            type: string
+                          type: array
+                        autoscaling:
+                          description: Autoscaling applies in production only.
+                          properties:
+                            max:
+                              format: int32
+                              type: integer
+                            min:
+                              format: int32
+                              type: integer
+                            targetCPU:
+                              description: |-
+                                TargetCPU is the average CPU utilisation, in percent of the requested
+                                CPU, to hold (default 80).
+                              format: int32
+                              type: integer
+                          required:
+                          - max
+                          - min
+                          type: object
+                        command:
+                          items:
+                            type: string
+                          type: array
+                        env:
+                          additionalProperties:
+                            type: string
+                          description: |-
+                            Env are plain environment variables. Values are Go templates with the
+                            same values as Image plus .Services.<name>.URL and
+                            .Services.<name>.PublicURL.
+                          type: object
+                        healthPath:
+                          description: HealthPath is an HTTP path that answers 2xx
+                            when the service is healthy.
+                          type: string
+                        image:
+                          description: |-
+                            Image is the container image. It is a Go template; see the README for
+                            the available values (.Commit, .ShortCommit, .Environment, .Kind,
+                            .PullRequest).
+                          type: string
+                        name:
+                          description: |-
+                            Name is the service's name inside its environment; other services
+                            reach it at http://<name>:<port>.
+                          type: string
+                        port:
+                          description: Port the process listens on. Required for web
+                            services.
+                          format: int32
+                          type: integer
+                        public:
+                          description: |-
+                            Public asks for the service to be reachable from outside the cluster
+                            when the project has exposure configured. Web services only.
+                          type: boolean
+                        relaxedSecurity:
+                          description: |-
+                            RelaxedSecurity turns off the limits every container otherwise runs
+                            with (no gaining of privileges, no Linux capabilities, the runtime's
+                            default system call filter). Only for images that cannot start
+                            without them, such as ones that begin as root and then change user.
+                          type: boolean
+                        replicas:
+                          description: |-
+                            Replicas in production (default 1). Previews use the project's
+                            previews.overrides.replicas instead.
+                          format: int32
+                          type: integer
+                        resources:
+                          description: ResourceRequirements describes the compute
+                            resource requirements.
+                          properties:
+                            claims:
+                              description: |-
+                                Claims lists the names of resources, defined in spec.resourceClaims,
+                                that are used by this container.
+
+                                This field depends on the
+                                DynamicResourceAllocation feature gate.
+
+                                This field is immutable. It can only be set for containers.
+                              items:
+                                description: ResourceClaim references one entry in
+                                  PodSpec.ResourceClaims.
+                                properties:
+                                  name:
+                                    description: |-
+                                      Name must match the name of one entry in pod.spec.resourceClaims of
+                                      the Pod where this field is used. It makes that resource available
+                                      inside a container.
+                                    type: string
+                                  request:
+                                    description: |-
+                                      Request is the name chosen for a request in the referenced claim.
+                                      If empty, everything from the claim is made available, otherwise
+                                      only the result of this request.
+                                    type: string
+                                required:
+                                - name
+                                type: object
+                              type: array
+                              x-kubernetes-list-map-keys:
+                              - name
+                              x-kubernetes-list-type: map
+                            limits:
+                              additionalProperties:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              description: |-
+                                Limits describes the maximum amount of compute resources allowed.
+                                More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                              type: object
+                            requests:
+                              additionalProperties:
+                                anyOf:
+                                - type: integer
+                                - type: string
+                                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                                x-kubernetes-int-or-string: true
+                              description: |-
+                                Requests describes the minimum amount of compute resources required.
+                                If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                                otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                                More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                              type: object
+                          type: object
+                        schedule:
+                          description: Schedule is a cron expression. Required for
+                            cron services.
+                          type: string
+                        secretEnv:
+                          description: SecretEnv names environment variables that
+                            must come from a Secret.
+                          items:
+                            type: string
+                          type: array
+                          x-kubernetes-list-type: set
+                        type:
+                          description: Type is web (default), worker or cron.
+                          enum:
+                          - web
+                          - worker
+                          - cron
+                          type: string
+                        watchPaths:
+                          description: |-
+                            WatchPaths are gitignore-style patterns, from the top of the
+                            repository, of the files this service is made from. In a preview, a
+                            push that changes none of them leaves the service running as it is,
+                            and with the project's previews.focused a pull request that changes
+                            none of them does not deploy it. Without patterns every change counts.
+                          items:
+                            type: string
+                          type: array
+                      required:
+                      - image
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                type: object
+            required:
+            - commit
+            - kind
+            - projectRef
+            type: object
+            x-kubernetes-validations:
+            - message: spec.projectRef cannot be changed; delete the Environment and
+                create another
+              rule: self.projectRef == oldSelf.projectRef
+            - message: spec.kind cannot be changed; delete the Environment and create
+                another
+              rule: self.kind == oldSelf.kind
+            - message: spec.name cannot be changed; delete the Environment and create
+                another
+              rule: has(self.name) == has(oldSelf.name) && (!has(self.name) || self.name
+                == oldSelf.name)
+            - message: spec.name is what the Project calls an environment of kind
+                Persistent; no other kind has it
+              rule: (self.kind == 'Persistent') == (has(self.name) && self.name.size()
+                > 0)
+            - message: spec.pullRequest cannot be changed; delete the Environment
+                and create another
+              rule: '(has(self.pullRequest) ? self.pullRequest : 0) == (has(oldSelf.pullRequest)
+                ? oldSelf.pullRequest : 0)'
+            - message: spec.fork cannot be changed; delete the Environment and create
+                another
+              rule: (has(self.fork) && self.fork) == (has(oldSelf.fork) && oldSelf.fork)
+          status:
+            description: EnvironmentStatus is what the operator last observed.
+            properties:
+              activePhases:
+                description: |-
+                  ActivePhases are the phases that have worked on this environment and
+                  have not cleaned up since. A phase that is turned off for the Project
+                  is asked to clean up as long as it is listed here.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              namespace:
+                description: Namespace is the namespace this environment owns.
+                type: string
+              namespaceClaim:
+                description: |-
+                  NamespaceClaim is the SHA-256 of a random token, written down before
+                  the namespace is created with that token on it. It lets the operator
+                  recognise its namespace after an interruption between the two.
+                type: string
+              namespaceUID:
+                description: |-
+                  NamespaceUID identifies the namespace the operator created for this
+                  environment. A namespace of the same name that somebody else made is
+                  never used, and never deleted.
+                type: string
+              observedCommit:
+                description: ObservedCommit is the commit the workloads were last
+                  rolled out for.
+                type: string
+              orphanedServices:
+                description: |-
+                  OrphanedServices were removed from the stack but kept running because
+                  the project's removal policy is Retain.
+                items:
+                  type: string
+                type: array
+              phase:
+                description: EnvironmentPhase is a one-word summary of an environment.
+                type: string
+              phaseState:
+                additionalProperties:
+                  type: string
+                description: |-
+                  PhaseState is what each phase must remember to clean up after itself:
+                  the database branch it created, the rules it registered. It is kept here, not in the environment's
+                  namespace, so that it survives the namespace being deleted.
+                type: object
+              services:
+                items:
+                  description: ServiceStatus reports one service.
+                  properties:
+                    message:
+                      description: Message says why the service is not ready.
+                      type: string
+                    name:
+                      type: string
+                    ready:
+                      type: boolean
+                    url:
+                      description: |-
+                        URL is the outside URL when the service is exposed, otherwise its
+                        in-cluster URL. Empty for services without a port.
+                      type: string
+                  required:
+                  - name
+                  - ready
+                  type: object
+                type: array
+              sharedSecrets:
+                description: |-
+                  SharedSecrets are the Secrets every service may take values from:
+                  copies of the project's secrets and Secrets provided by phases.
+                items:
+                  type: string
+                type: array
+              shortCommit:
+                description: ShortCommit is ObservedCommit abbreviated, for display.
+                type: string
+              teardownNotes:
+                description: |-
+                  TeardownNotes are things people should know about how the environment
+                  was removed, e.g. that a wait was given up. They are shown on the
+                  pull request.
+                items:
+                  type: string
+                type: array
+            type: object
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: an Environment name is at most 63 characters because it is also
+            the name of its namespace
+          rule: self.metadata.name.size() <= 63
+    served: true
+    storage: true
+    subresources:
+      status: {}

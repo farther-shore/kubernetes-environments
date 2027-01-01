@@ -1,0 +1,52 @@
+# A Neon database branch for every preview; production uses the main branch.
+#
+# Before applying, create two Secrets in the Project's namespace:
+#
+#   kubectl -n environments-system create secret generic shop-token \
+#     --from-literal=token=<GitHub token>
+#   kubectl -n environments-system create secret generic neon-api-key \
+#     --from-literal=token=<Neon API key>
+#
+# Every service then gets DATABASE_URL (pooled) and DATABASE_URL_UNPOOLED.
+#
+# A preview's branch starts as a copy of its parent branch, data included,
+# and a preview runs the code of a pull request. If pull request authors
+# should not be able to read production's data, set previews.parent to a
+# branch that holds none. See docs/security.md.
+apiVersion: environments.farthershore.com/v1alpha1
+kind: DatabaseBinding
+metadata:
+  name: orders
+  namespace: environments-system
+spec:
+  provider: neon
+  credentialsSecretRef: { name: neon-api-key }
+  neon:
+    projectID: quiet-forest-123456 # <- your Neon project id
+    database: app # <- database name inside every branch
+    role: app # <- role your services connect as
+  production:
+    branch: main
+  previews:
+    # The operator creates preview/<environment> (preview/shop-pr-<number>)
+    # and deletes it with the preview. Leave this out if Neon's own Git
+    # integration creates branches: the operator then waits for them and
+    # never deletes them.
+    create: true
+    # The default. A name made of the pull request's number alone would be
+    # shared with every other Project that uses this Neon project.
+    branchTemplate: "preview/{{.Environment}}"
+---
+apiVersion: environments.farthershore.com/v1alpha1
+kind: Project
+metadata:
+  name: shop
+  namespace: environments-system
+spec:
+  repository:
+    owner: acme # <-
+    name: shop # <-
+    credentialsSecretRef: { name: shop-token }
+  phases:
+    database:
+      bindingRef: { name: orders }

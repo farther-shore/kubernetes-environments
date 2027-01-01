@@ -1,0 +1,61 @@
+# Infrastructure you create yourself with Terraform or OpenTofu (a queue and
+# a bucket here), handed to the services that need it. The operator runs
+# none of that code: it only gives each service the values it asks for. See
+# docs/infrastructure.md.
+#
+# The repository has several services. In deploy/stack.yaml each lists the
+# values it needs, and gets those and no others:
+#
+#   services:
+#     - name: api
+#       secretEnv: [QUEUE_URL, UPLOADS_BUCKET]
+#     - name: worker
+#       type: worker
+#       secretEnv: [QUEUE_URL]
+#     - name: web        # asks for nothing, gets nothing
+#
+# Before applying, create the branch "staging" in the repository and the
+# repository token:
+#
+#   kubectl -n environments-system create secret generic shop-token \
+#     --from-literal=token=<GitHub token>
+#
+# The four Secrets under spec.secrets are written by your own
+# `terraform apply`, one for each piece of infrastructure code and each
+# environment (terraform/outputs-secret.tf.example shows how). Until one
+# exists, only the services that ask for its values wait.
+#
+# Previews take staging's values, so nothing is created for a pull request.
+# A preview runs the code of a pull request, which can then use staging's
+# queue and bucket: keep nothing there that its authors may not touch.
+apiVersion: environments.farthershore.com/v1alpha1
+kind: Project
+metadata:
+  name: shop
+  namespace: environments-system
+spec:
+  repository:
+    owner: acme # <-
+    name: shop # <-
+    credentialsSecretRef: { name: shop-token }
+  production:
+    branch: main
+  environments:
+    - { name: staging, branch: staging } # runs as shop-staging
+  previews:
+    reference: staging
+  secrets:
+    # `name` is the copy inside the environment; `secretRef` is the Secret
+    # your infrastructure code wrote next to this Project.
+    - name: queue-production
+      secretRef: { name: shop-queue-production }
+      environments: [production]
+    - name: storage-production
+      secretRef: { name: shop-storage-production }
+      environments: [production]
+    - name: queue-staging
+      secretRef: { name: shop-queue-staging }
+      environments: [staging]
+    - name: storage-staging
+      secretRef: { name: shop-storage-staging }
+      environments: [staging]

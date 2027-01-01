@@ -1,0 +1,136 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels: {{- include "kubernetes-environments.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- /* The chart's own labels win: the selector depends on them. */}}
+      labels: {{- merge (include "kubernetes-environments.labels" . | fromYaml) (deepCopy .Values.podLabels) | toYaml | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "kubernetes-environments.name" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: manager
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --leader-elect={{ .Values.leaderElection }}
+            {{- if .Values.metrics.enabled }}
+            - --metrics-bind-address=:{{ .Values.metrics.port }}
+            - --metrics-secure={{ .Values.metrics.secure }}
+            {{- else }}
+            - --metrics-bind-address=0
+            {{- end }}
+            - --health-probe-bind-address=:8081
+            - --default-poll-interval={{ .Values.defaultPollInterval }}
+            - --allow-internet-egress={{ .Values.networkPolicy.allowInternetEgress }}
+            {{- with .Values.imagePullSecrets }}
+            {{- $names := list }}{{ range . }}{{ $names = append $names .name }}{{ end }}
+            - --image-pull-secrets={{ join "," $names }}
+            {{- end }}
+            - --connector-namespace={{ .Values.connection.namespace }}
+            - --connector-image={{ .Values.connection.image | default (printf "ghcr.io/farther-shore/connector:%s" .Chart.AppVersion) }}
+            - --connector-replicas={{ .Values.connection.replicas }}
+            {{- with .Values.connection.resources }}
+            - {{ printf "--connector-resources=%s" (toJson .) | quote }}
+            {{- end }}
+            - --project-concurrency={{ .Values.concurrency.projects }}
+            - --environment-concurrency={{ .Values.concurrency.environments }}
+            - --min-poll-gap={{ .Values.concurrency.minPollGap }}
+            - --allow-insecure-api-urls={{ .Values.apiURLs.allowInsecure }}
+            {{- with .Values.apiURLs.allowedHosts }}
+            - --allow-api-hosts={{ join "," . }}
+            {{- end }}
+            - --dns-namespace={{ .Values.networkPolicy.dns.namespace }}
+            - {{ printf "--dns-pod-labels=%s" (include "kubernetes-environments.pairs" .Values.networkPolicy.dns.podLabels) | quote }}
+            - --dns-any-destination={{ .Values.networkPolicy.dns.anyDestination }}
+            - --dns-port={{ .Values.networkPolicy.dns.port }}
+            {{- with .Values.networkPolicy.environments.extraEgress }}
+            - {{ printf "--environment-extra-egress=%s" (toJson .) | quote }}
+            {{- end }}
+            - --trust-projects={{ .Values.trustedProjects }}
+            {{- with .Values.namespaces.labels }}
+            - {{ printf "--namespace-labels=%s" (toJson .) | quote }}
+            {{- end }}
+            {{- with .Values.namespaces.annotations }}
+            - {{ printf "--namespace-annotations=%s" (toJson .) | quote }}
+            {{- end }}
+            {{- with .Values.podDefaults }}
+            - {{ printf "--pod-defaults=%s" (toJson .) | quote }}
+            {{- end }}
+            {{- with .Values.connection.apiURL }}
+            - --platform-api-url={{ . }}
+            {{- end }}
+            {{- with .Values.networkPolicy.extraEgress }}
+            - {{ printf "--extra-egress=%s" (toJson .) | quote }}
+            {{- end }}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+            # The operator's image also holds the helper program its
+            # short-lived pods run.
+            - name: OPERATOR_IMAGE
+              value: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            {{- if .Values.metrics.enabled }}
+            - {name: metrics, containerPort: {{ .Values.metrics.port }}}
+            {{- end }}
+            - {name: probes, containerPort: 8081}
+          livenessProbe:
+            httpGet: {path: /healthz, port: probes}
+            initialDelaySeconds: 10
+          readinessProbe:
+            httpGet: {path: /readyz, port: probes}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          {{- with .Values.extraVolumeMounts }}
+          volumeMounts: {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.extraVolumes }}
+      volumes: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- if .Values.metrics.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+spec:
+  selector: {{- include "kubernetes-environments.selectorLabels" . | nindent 4 }}
+  ports:
+    - {name: metrics, port: {{ .Values.metrics.port }}, targetPort: metrics}
+{{- end }}

@@ -1,0 +1,251 @@
+# The operator's image.
+image:
+  repository: ghcr.io/farther-shore/kubernetes-environments
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+# Registry logins in the release namespace, as [{name: my-registry}]. The
+# operator is pulled with them, and so is everything it runs itself: the
+# connector and its helpers. It copies them to the
+# namespaces those run in. Your services never use them: a Project names its
+# own in spec.imagePullSecrets.
+imagePullSecrets: []
+
+# One replica is enough; with more, leader election keeps a single one active.
+replicas: 1
+leaderElection: true
+
+resources:
+  requests: {cpu: 50m, memory: 96Mi}
+  limits: {memory: 256Mi}
+
+# How often projects that do not set spec.pollInterval ask the Git host for
+# changes. A project may go as low as 1s; an unchanged answer does not count
+# against GitHub's request limit.
+defaultPollInterval: 10s
+
+# How much the operator does at once. Raise these on a cluster with many
+# Projects; one slow repository or provider then holds up fewer others.
+concurrency:
+  # Projects polled at the same time.
+  projects: 4
+  # Environments worked on at the same time.
+  environments: 8
+  # The shortest time between two polls of one Project, however often one is
+  # asked for.
+  minPollGap: 5s
+
+# The operator sends tokens to the API URLs that Projects and
+# DatabaseBindings name (a Git host, a database provider). Public https
+# addresses are always fine. Anything else must be allowed here, so that
+# nobody who can create a Project can point the operator, and its tokens, at
+# something inside your cluster or network.
+apiURLs:
+  # Accept http:// URLs. Tokens sent over http can be read on the way.
+  allowInsecure: false
+  # Hosts, addresses or CIDRs inside the cluster or a private network that
+  # API URLs may point at. For example a self-hosted Git server:
+  #   allowedHosts: [git.internal.example.com, 10.20.0.0/16]
+  allowedHosts: []
+
+# Who may create Environment objects and change what they deploy. With this
+# on, only the operator can: people may still delete an Environment and set
+# the documented annotations (pause it, ask for a resync). Without it, anyone
+# allowed to create Environments can make the operator copy any Project's
+# secrets into a namespace of their choosing. Needs Kubernetes 1.30 or newer.
+admissionPolicy:
+  enabled: true
+  # Other identities that may create and change Environments, such as a
+  # backup tool restoring them: ["system:serviceaccount:velero:velero"].
+  extraUsers: []
+
+networkPolicy:
+  # Let environment pods open connections to public internet addresses.
+  # In-cluster and private addresses are blocked either way.
+  allowInternetEgress: true
+  # Where the cluster's DNS runs. Pods may send DNS queries there and nowhere
+  # else, so that port 53 cannot be used to reach other things. A DNS cache
+  # that runs as a pod on each node (NodeLocal DNSCache, labelled
+  # k8s-app=node-local-dns, as on Google Kubernetes Engine) is always allowed
+  # too: nothing to set.
+  dns:
+    namespace: kube-system
+    podLabels: {k8s-app: kube-dns}
+    # Only for clusters whose cache on each node is not a pod of its own (the
+    # queries then go to an address no pod label describes): let pods use
+    # port 53 towards any address.
+    anyDestination: false
+    # The port the DNS pods listen on. 53 almost everywhere; 5353 on
+    # OpenShift, where a rule sees the pod's port and not the Service's.
+    port: 53
+  # Places inside your network that the services of every environment may
+  # connect to, besides each other, DNS and public addresses. Without it a
+  # service reaches nothing private: not a database in a peered network, not
+  # a private endpoint of your cloud, not an outgoing proxy. The stack file
+  # cannot add to this. For example:
+  #   environments:
+  #     extraEgress:
+  #       - {cidr: 10.40.0.10/32, ports: [3128]}  # the outgoing proxy
+  #       - {cidr: 10.50.0.0/24, ports: [443]}    # private cloud endpoints
+  #       - {namespace: kafka, ports: [9092]}     # a namespace of this cluster
+  # What only some environments may reach (production's database) belongs in
+  # the Project instead: spec.egress, with trustedProjects below.
+  environments:
+    extraEgress: []
+  # Limits what the operator's own pod may connect to: DNS, the Kubernetes
+  # API, and https (port 443) anywhere. It holds every token, so it should
+  # not be able to reach more than it needs.
+  operator:
+    enabled: true
+    # Ports the Kubernetes API is reached on from inside the cluster.
+    apiServerPorts: [443, 6443]
+    # Extra places it may connect to, in the same form as extraEgress below:
+    # a Git host or provider API on another port, for example.
+    extraEgress: []
+  # Extra places the pods the operator itself runs (connectors) may connect
+  # to, besides DNS and public internet addresses. Needed only for things
+  # inside your network. For example:
+  #   extraEgress:
+  #     - {cidr: 10.20.0.15/32, ports: [443]}
+  extraEgress: []
+
+# Whether a Project may open its environments' network to private places
+# (spec.egress) and put labels and annotations on their namespaces
+# (spec.namespace). Both reach past the environment: a Project could name the
+# address your cloud hands node credentials out on, or another team's
+# namespace. Turn it on where only people you trust with that may create
+# Projects. Off, a Project that sets either is not followed, and says why.
+trustedProjects: false
+
+# Labels and annotations for every environment's namespace: a cost centre,
+# a service mesh's switch, the project of your platform. The operator's own
+# labels cannot be replaced. One that you take away here stays on the
+# namespaces that already have it.
+namespaces:
+  labels: {}
+  annotations: {}
+
+# What every pod the operator itself runs gets: connectors and their short
+# helpers. Not your services. For clusters where such a pod needs a proxy or
+# your own certificate authority to get out, or may only run on some nodes:
+#   podDefaults:
+#     env:
+#       - {name: HTTPS_PROXY, value: "http://proxy.internal:3128"}
+#       - {name: NO_PROXY, value: ".svc,.cluster.local,10.0.0.0/8"}
+#       - {name: NODE_EXTRA_CA_CERTS, value: /etc/company-ca/ca.crt}
+#     volumes:
+#       - {name: company-ca, configMap: {name: company-ca}}
+#     volumeMounts:
+#       - {name: company-ca, mountPath: /etc/company-ca, readOnly: true}
+#     nodeSelector: {pool: platform}
+#     tolerations: [{key: dedicated, operator: Exists}]
+#     priorityClassName: platform
+#     annotations: {}
+#     labels: {}
+# Create a ConfigMap or Secret that a volume names once, in the release
+# namespace. The operator copies it to wherever such a pod runs. See
+# docs/locked-down-networks.md.
+podDefaults: {}
+
+# Private connections (the "connection" phase).
+connection:
+  # The Farther Shore connector image every connector on this cluster runs.
+  # A connector holds a credential of the private network, so which image
+  # runs is decided here and Projects cannot change it.
+  #
+  # Empty means ghcr.io/farther-shore/connector:<appVersion>: the connector
+  # released together with this chart. Leave it empty unless the cluster
+  # cannot pull from ghcr.io. Then copy the released image to a registry it
+  # can pull from, and name it here:
+  #
+  #   image: registry.example.com/farthershore-connector:0.1.0
+  #
+  # Use a tag that names one build, never "latest". When the image cannot
+  # be pulled, the Environment's PhasesReady condition says so.
+  image: ""
+  # Replicas of each shared connector (one per namespace and private network).
+  replicas: 2
+  # Resources of every connector container. Empty: a small default.
+  #   resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+  resources: {}
+  # Namespace for the connectors that several environments share (one per
+  # private network). The operator creates and owns it.
+  namespace: environments-connectors
+  # Only to point connectors at another Farther Shore API than the image's
+  # default.
+  apiURL: ""
+
+# Prometheus metrics. Off unless enabled. When on, they are served over
+# HTTPS and only to callers the cluster says may read them: give your
+# scraper's ServiceAccount the "<release>-metrics-reader" ClusterRole.
+metrics:
+  enabled: false
+  port: 8443
+  # false serves plain http to anyone who can reach the port. Only for
+  # clusters where something else already protects it.
+  secure: true
+
+serviceAccount:
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+# For the operator's own pod: a proxy (HTTPS_PROXY, NO_PROXY) and your own
+# certificate authority (a volume, its mount, and SSL_CERT_FILE).
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# Optionally create the first Project together with the operator, so that
+# setting up a repository is a single `helm install`.
+project:
+  create: false
+  # Name of the Project; environments are named <name>-production,
+  # <name>-pr-<n>, and <name>-staging for one you list as staging. Defaults to the repository name, in lower case and
+  # with dashes for everything but letters and digits.
+  name: ""
+  repository:
+    owner: ""
+    name: ""
+    # Only for GitHub Enterprise Server: https://<host>/api/v3
+    apiURL: ""
+  production:
+    # What rolls production out. Release: production runs the newest
+    # published GitHub release of the repository, and merging a pull request
+    # changes nothing in production. Until the first release there is no
+    # production environment. Push: production runs the newest commit of its
+    # branch, so merging rolls it out.
+    trigger: Release
+  # Either give the token here (a Secret is created for it) ...
+  token: ""
+  # ... or name a Secret you created in the release namespace.
+  existingTokenSecret:
+    name: ""
+    key: token
+  # The Farther Shore business this repository belongs to. Needed only for
+  # private connections, or for services that list FS_SECRET_KEY in secretEnv.
+  business:
+    slug: ""
+    # Either give the business's secret key here (a Secret is created) ...
+    key: ""
+    # ... or name a Secret you created in the release namespace.
+    existingSecret:
+      name: ""
+      key: FS_SECRET_KEY
+    # The key previews, and the other environments you list, get: one made
+    # for everything but production. A Secret is created for it. Without it
+    # they get no key; production's is never given to them.
+    previewKey: ""
+  # Anything else of the Project's spec, merged over the above. For example:
+  #   spec:
+  #     production: {branch: main, removalPolicy: Retain}  # its trigger is project.production.trigger, above
+  #     environments: [{name: staging, branch: staging}]
+  #     previews: {reference: staging, requireLabel: preview, focused: true}
+  #     # For private images; see "Private images" in the README.
+  #     imagePullSecrets: [{name: ghcr, environments: [production, preview]}]
+  #     phases:
+  #       connection: {backends: [{backend: api, service: api}]}
+  spec: {}

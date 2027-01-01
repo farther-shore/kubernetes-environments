@@ -1,0 +1,45 @@
+The environments operator is running in namespace {{ .Release.Namespace }}.
+{{ if .Values.project.create }}
+Project "{{ include "kubernetes-environments.projectName" . }}" follows {{ .Values.project.repository.owner }}/{{ .Values.project.repository.name }}. Watch it work:
+
+  kubectl get projects -n {{ .Release.Namespace }}
+  kubectl get environments
+{{ if eq .Values.project.production.trigger "Push" }}
+Production runs the newest commit of its branch.
+{{- else }}
+Production runs the repository's newest published GitHub release, and there is
+no production environment until the first one. Publish it on GitHub, or with:
+
+  gh release create v0.1.0 --repo {{ .Values.project.repository.owner }}/{{ .Values.project.repository.name }} --generate-notes
+{{- end }}
+{{ else }}
+No Project was created. Create one (see the README) or reinstall with
+--set project.create=true and the repository values.
+{{ end }}
+
+{{- if not .Values.connection.image }}
+Private connections (the "connection" phase) run the Farther Shore connector
+released with this chart: ghcr.io/farther-shore/connector:{{ .Chart.AppVersion }}.
+Set connection.image only to run your own build of it.
+{{- else }}
+Private connections (the "connection" phase) run the connector image
+{{ .Values.connection.image }}.
+{{- end }}
+The business's secret key needs the "tunnel" operation for them. See
+docs/connection.md.
+
+Read docs/security.md before letting people you do not fully trust open pull
+requests: a preview environment runs their code.
+{{ if .Values.project.create }}
+Uninstalling the chart keeps the Project and its environments. To remove
+them too, do it before uninstalling, while the operator is still running.
+Deleting the Project removes its previews; production is kept unless you say
+otherwise first:
+
+  kubectl patch project {{ include "kubernetes-environments.projectName" . }} -n {{ .Release.Namespace }} --type merge \
+    -p '{"spec":{"production":{"removalPolicy":"Delete"}}}'
+  kubectl delete project {{ include "kubernetes-environments.projectName" . }} -n {{ .Release.Namespace }}
+  kubectl get environments    # uninstall when this shows none
+
+The README's "Uninstalling" has the whole order.
+{{ end }}

@@ -1,0 +1,60 @@
+name: CI
+
+# This repository receives each release as one commit and one tag. The images
+# and the Helm chart of a release are published before the source arrives, so
+# nothing is built or published here: this only checks the source.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # Weekly, so a newly disclosed vulnerability is noticed between releases.
+  schedule:
+    - cron: "23 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Format, vet, chart and tests
+    runs-on: ubuntu-latest
+    # The controller tests take about a quarter of an hour.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: stable
+      - name: Format and vet
+        run: make lint
+      - name: Modules are tidy
+        run: go mod tidy -diff
+      - name: Generated code and CRDs are current
+        run: |
+          make generate manifests
+          test -z "$(git status --porcelain .)" || { git diff .; exit 1; }
+      - name: Chart
+        run: helm lint chart
+      - name: Tests with the race detector
+        run: make test
+
+  vulnerabilities:
+    name: Known vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: stable
+      - name: Scan the module
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

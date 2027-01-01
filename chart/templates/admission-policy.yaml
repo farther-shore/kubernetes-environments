@@ -1,0 +1,58 @@
+{{- if .Values.admissionPolicy.enabled }}
+{{- $operator := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "kubernetes-environments.name" .) }}
+# An Environment says which Project it belongs to, and the operator copies
+# that Project's secrets into the environment's namespace. So only the
+# operator may create Environments or change what they say. People can
+# still delete one, and set annotations and labels on it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}-environments
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [environments.farthershore.com]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [environments]
+  variables:
+    - name: trusted
+      expression: >-
+        request.userInfo.username in {{ prepend .Values.admissionPolicy.extraUsers $operator | toJson }}
+    - name: approved
+      expression: >-
+        has(object.metadata.annotations) && 'environments.farthershore.com/approved-commit' in object.metadata.annotations
+        ? object.metadata.annotations['environments.farthershore.com/approved-commit'] : ''
+    - name: approvedBefore
+      expression: >-
+        oldObject != null && has(oldObject.metadata.annotations) && 'environments.farthershore.com/approved-commit' in oldObject.metadata.annotations
+        ? oldObject.metadata.annotations['environments.farthershore.com/approved-commit'] : ''
+  validations:
+    - expression: variables.trusted || request.operation == 'UPDATE'
+      message: >-
+        Environments are created by the environments operator, from a Project.
+        Create or change the Project instead.
+      reason: Forbidden
+    - expression: variables.trusted || request.operation != 'UPDATE' || object.spec == oldObject.spec
+      message: >-
+        The spec of an Environment is written by the environments operator.
+        Change the Project or the repository instead; to pause or resync an
+        Environment, set its annotations (see the README).
+      reason: Forbidden
+    - expression: variables.trusted || request.operation != 'UPDATE' || variables.approved == variables.approvedBefore
+      message: >-
+        Which commit of a pull request was approved is recorded by the
+        environments operator. Approve it with the label on the pull request.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "kubernetes-environments.name" . }}-environments
+  labels: {{- include "kubernetes-environments.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "kubernetes-environments.name" . }}-environments
+  validationActions: [Deny]
+{{- end }}

@@ -1,0 +1,45 @@
+# A Supabase branch for every preview. Supabase's Git integration creates the
+# branch for a pull request; the operator waits for it and hands its
+# connection details to the preview.
+#
+# Before applying, create three Secrets in the Project's namespace:
+#
+#   kubectl -n environments-system create secret generic shop-token \
+#     --from-literal=token=<GitHub token>
+#   kubectl -n environments-system create secret generic supabase-access-token \
+#     --from-literal=token=<Supabase access token>
+#   # Production's values. A main project's database password cannot be read
+#   # back from Supabase, so you supply them:
+#   kubectl -n environments-system create secret generic supabase-production \
+#     --from-literal=DATABASE_URL=postgresql://... \
+#     --from-literal=SUPABASE_URL=https://abcdefghijklmnopqrst.supabase.co \
+#     --from-literal=SUPABASE_JWT_SECRET=...
+#
+# Previews get DATABASE_URL, SUPABASE_URL and SUPABASE_JWT_SECRET of their
+# own branch; production gets the Secret above as it is.
+apiVersion: environments.farthershore.com/v1alpha1
+kind: DatabaseBinding
+metadata:
+  name: app
+  namespace: environments-system
+spec:
+  provider: supabase
+  credentialsSecretRef: { name: supabase-access-token }
+  supabase:
+    projectRef: abcdefghijklmnopqrst # <- the id in your project's URL
+  production:
+    secretRef: { name: supabase-production }
+---
+apiVersion: environments.farthershore.com/v1alpha1
+kind: Project
+metadata:
+  name: shop
+  namespace: environments-system
+spec:
+  repository:
+    owner: acme # <-
+    name: shop # <-
+    credentialsSecretRef: { name: shop-token }
+  phases:
+    database:
+      bindingRef: { name: app }

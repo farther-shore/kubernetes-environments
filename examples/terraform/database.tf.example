@@ -1,0 +1,30 @@
+# A Neon database branch for every preview (see docs/database.md).
+#
+# Terraform can only plan a DatabaseBinding once the cluster knows the kind,
+# which the chart installs. So run `terraform apply` once without this file,
+# then rename it to database.tf, turn on the `phases` line in main.tf and
+# apply again.
+
+variable "neon_api_key" {
+  description = "The Neon API key the operator creates and deletes branches with."
+  type        = string
+  sensitive   = true
+}
+
+resource "kubernetes_secret_v1" "neon_api_key" {
+  metadata {
+    name      = "neon-api-key"
+    namespace = helm_release.kubernetes_environments.namespace
+  }
+
+  data = {
+    token = var.neon_api_key
+  }
+}
+
+# The binding itself is database-binding.yaml: edit the names marked `# <-`.
+resource "kubernetes_manifest" "database_binding" {
+  manifest = yamldecode(file("${path.module}/database-binding.yaml"))
+
+  depends_on = [kubernetes_secret_v1.neon_api_key]
+}
